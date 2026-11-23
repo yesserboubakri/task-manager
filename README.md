@@ -30,7 +30,7 @@ The application is intentionally simple. The goal of the project is **how it is 
 | # | Phase | Goal | Status |
 |---|-------|------|--------|
 | 1 | Application | React frontend, Node/Express REST API, PostgreSQL | ✅ |
-| 2 | Linux | Deploy manually on a Linux VM (SSH, systemd, logs) | 🔜 |
+| 2 | Linux | Deploy manually on a Linux VM (SSH, systemd, logs) | ✅ |
 | 3 | Docker | Containerize frontend, backend and database with Docker Compose | 🔜 |
 | 4 | AWS | Run on EC2, then add VPC, IAM, RDS, S3, Load Balancer, CloudWatch | 🔜 |
 | 5 | Terraform | Describe all AWS infrastructure as code | 🔜 |
@@ -144,7 +144,7 @@ task-manager/
 │   ├── main.tf
 │   ├── variables.tf
 │   ├── outputs.tf
-│   └── terraform.tfvars        (never committed if it holds secrets)
+│   └── terraform.tfvars        
 ├── k8s/                        (manifests or Helm chart)
 ├── .github/
 │   └── workflows/
@@ -209,6 +209,7 @@ PORT=4000 npm start
 
 ---
 
+## Run it on a Linux VM
 ## Configuration
 
 The application is configured **only through environment variables**. Nothing sensitive is written in the code or committed to Git. This is what makes the same image run unchanged on a laptop, in Docker, on AWS and in Kubernetes.
@@ -402,6 +403,14 @@ Real problems hit while building the project, and how each one was solved.
 | `Cannot find module ... server.js` (`MODULE_NOT_FOUND`) | Ran `node server.js` from the wrong directory | `cd backend` first |
 | `password authentication failed for user` | Forgot the role password (PostgreSQL only stores a hash) | Reset it as the admin with `\password` |
 | `ssh -T git@github.com` hung, then `Could not resolve hostname` | TODO | TODO |
+
+| `psql: command not found` | `postgresql-16` package not installed (only `postgresql-common` was present) | Added PGDG repo, `apt install postgresql-16`, then `pg_createcluster 16 main --start` (cluster 16 on port 5433) |
+| `permission denied for schema public` | PostgreSQL 15+ revokes `CREATE` on schema `public` from `PUBLIC`; database owner alone is not enough | `GRANT ALL PRIVILEGES ON SCHEMA public TO taskmanager_user;` + `ALTER DEFAULT PRIVILEGES` for future tables |
+| App connects to wrong cluster (5432 instead of 5433) | `.env` had `DB_PORT=5432` (cluster 14) | Set `DB_PORT=5433` (cluster 16) |
+| systemd: `status=217/USER` | `User=project` but systemd could not switch to it (home dir permissions) | Used `User=root` temporarily |
+| systemd: `status=0/SUCCESS` + `Deactivated successfully` every 5s (`NRestarts=166`) | `node server.js` exits 0 after `app.listen()` under systemd (no TTY) | `ExecStart=/bin/bash -c 'exec /home/project/.nvm/versions/node/v26.13.1/bin/node server.js'` + `Restart=always` |
+| `curl: (7) Failed to connect` to port 3000 | systemd service not running (crash loop) | `sudo systemctl status task-manager.service` + `journalctl -u task-manager.service` |
+
 
 **Lesson:** read the error literally, and separate DNS problems, network problems and authentication problems before changing anything.
 
