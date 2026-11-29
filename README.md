@@ -31,8 +31,8 @@ The application is intentionally simple. The goal of the project is **how it is 
 |---|-------|------|--------|
 | 1 | Application | React frontend, Node/Express REST API, PostgreSQL | ✅ |
 | 2 | Linux | Deploy manually on a Linux VM (SSH, systemd, logs) | ✅ |
-| 3 | Docker | Containerize frontend, backend and database with Docker Compose | 🔜 |
-| 4 | AWS | Run on EC2, then add VPC, IAM, RDS, S3, Load Balancer, CloudWatch | 🔜 |
+| 3 | Docker | Containerize frontend, backend and database with Docker Compose | ✅ |
+| 4 | AWS | Run on EC2, then add VPC, IAM, RDS, S3, Load Balancer, CloudWatch | ✅ |
 | 5 | Terraform | Describe all AWS infrastructure as code | 🔜 |
 | 6 | CI/CD | GitHub Actions: test, build image, deploy on every push | 🔜 |
 | 7 | Kubernetes | Run the stack on Kubernetes with Helm | 🔜 |
@@ -210,6 +210,79 @@ PORT=4000 npm start
 ---
 
 ## Run it on a Linux VM
+
+
+
+## Deploy to AWS EC2
+
+Phase 4 runs the Docker stack on an EC2 instance (t3.micro, Ubuntu 24.04) using the AWS CLI.
+
+### Prerequisites
+
+- AWS account (Free Plan, $100 credits)
+- IAM user `taskmanager-deploy` with EC2 permissions (least privilege)
+- AWS CLI v2 configured: `aws configure` (Access Key ID, Secret, region)
+
+### Infrastructure
+
+- **EC2 instance**: `t3.micro`, Ubuntu 24.04 LTS
+- **Security group** `taskmanager-sg`: SSH (port 22, your IP only), HTTP (port 8080, `0.0.0.0/0`)
+- **Key pair** `taskmanager-key`: SSH access
+
+### Steps
+
+1. **Create the security group**:
+   ```bash
+   aws ec2 create-security-group \
+     --group-name taskmanager-sg \
+     --description "Security group for Task Manager" \
+     --vpc-id <VPC_ID>
+   ```
+
+2. **Allow SSH and HTTP 8080**:
+   ```bash
+   aws ec2 authorize-security-group-ingress --group-id <SG_ID> --protocol tcp --port 22 --cidr <YOUR_IP>/32
+   aws ec2 authorize-security-group-ingress --group-id <SG_ID> --protocol tcp --port 8080 --cidr 0.0.0.0/0
+   ```
+
+3. **Create the key pair** (download the private key):
+   ```bash
+   aws ec2 create-key-pair --key-name taskmanager-key \
+     --query 'KeyMaterial' --output text > ~/.ssh/taskmanager-key.pem
+   chmod 400 ~/.ssh/taskmanager-key.pem
+   ```
+
+4. **Launch the instance**:
+   ```bash
+   aws ec2 run-instances \
+     --image-id resolve:ssm:/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id \
+     --instance-type t3.micro \
+     --key-name taskmanager-key \
+     --security-group-ids <SG_ID> \
+     --tag-specifications 'ResourceType=instance,Tags=[{Key=Name,Value=task-manager}]'
+   ```
+
+5. **SSH into the instance**:
+   ```bash
+   ssh -i ~/.ssh/taskmanager-key.pem ubuntu@<PUBLIC_IP>
+   ```
+
+6. **Install Docker + Compose, clone the repo, create `.env`, then**:
+   ```bash
+   cd ~/task-manager
+   docker compose up -d
+   ```
+
+7. **Open** `http://<PUBLIC_IP>:8080`.
+
+### Lessons learned
+
+- SSH source must be your current public IP (`/32`). The IP changes when you switch networks (hotspot, restart). Use AWS Console → "My IP" to update it.
+- AWS STS regional endpoints may be blocked on some networks; use `--region us-east-1` for the global endpoint.
+- AWS CLI must use `--no-cli-pager` or `--query` to avoid hanging in `less`.
+- The EC2 instance keeps running after you close your laptop (it's in AWS, not local).
+
+     
 ## Configuration
 
 The application is configured **only through environment variables**. Nothing sensitive is written in the code or committed to Git. This is what makes the same image run unchanged on a laptop, in Docker, on AWS and in Kubernetes.
@@ -403,13 +476,16 @@ Real problems hit while building the project, and how each one was solved.
 | `Cannot find module ... server.js` (`MODULE_NOT_FOUND`) | Ran `node server.js` from the wrong directory | `cd backend` first |
 | `password authentication failed for user` | Forgot the role password (PostgreSQL only stores a hash) | Reset it as the admin with `\password` |
 | `ssh -T git@github.com` hung, then `Could not resolve hostname` | TODO | TODO |
-
 | `psql: command not found` | `postgresql-16` package not installed (only `postgresql-common` was present) | Added PGDG repo, `apt install postgresql-16`, then `pg_createcluster 16 main --start` (cluster 16 on port 5433) |
 | `permission denied for schema public` | PostgreSQL 15+ revokes `CREATE` on schema `public` from `PUBLIC`; database owner alone is not enough | `GRANT ALL PRIVILEGES ON SCHEMA public TO taskmanager_user;` + `ALTER DEFAULT PRIVILEGES` for future tables |
 | App connects to wrong cluster (5432 instead of 5433) | `.env` had `DB_PORT=5432` (cluster 14) | Set `DB_PORT=5433` (cluster 16) |
 | systemd: `status=217/USER` | `User=project` but systemd could not switch to it (home dir permissions) | Used `User=root` temporarily |
 | systemd: `status=0/SUCCESS` + `Deactivated successfully` every 5s (`NRestarts=166`) | `node server.js` exits 0 after `app.listen()` under systemd (no TTY) | `ExecStart=/bin/bash -c 'exec /home/project/.nvm/versions/node/v26.13.1/bin/node server.js'` + `Restart=always` |
 | `curl: (7) Failed to connect` to port 3000 | systemd service not running (crash loop) | `sudo systemctl status task-manager.service` + `journalctl -u task-manager.service` |
+| AWS CLI hangs on `eu-north-1` (timeout) | Hotspot blocks the regional endpoint; DNS returns IPv6 (NAT64) | Force `--region us-east-1` (global endpoint) or use the AWS Console |
+| `curl` to `sts.amazonaws.com` times out | `/etc/hosts` had `18.196.0.0` (network address, not a host) | Remove the line from `/etc/hosts` |
+| SSH to EC2 times out | Security group SSH rule has the old IP (`197.7.46.156`), not the new one | Update to the current IP (AWS Console → "My IP") |
+| `<13.60.53.146>` syntax error in bash | `<` is a redirection, not part of the IP | Use `13.60.53.146/32` (no angle brackets) |
 
 
 **Lesson:** read the error literally, and separate DNS problems, network problems and authentication problems before changing anything.
