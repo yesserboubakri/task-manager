@@ -1,0 +1,3 @@
+# Copy to terraform.tfvars, or export TF_VAR_my_ip_cidr instead.
+# Use your own public IP followed by /32 (see https://checkip.amazonaws.com).
+my_ip_cidr = "203.0.113.10/32"

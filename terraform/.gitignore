@@ -1,0 +1,13 @@
+# Provider cache and state: never commit
+.terraform/
+*.tfstate
+*.tfstate.*
+
+# Saved plans and logs
+tfplan
+*.tfplan
+crash.log
+
+# Variable files may hold secrets; commit an example instead
+*.tfvars
+!terraform.tfvars.example
